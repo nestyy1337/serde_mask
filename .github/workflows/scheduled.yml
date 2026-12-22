@@ -1,6 +1,5 @@
-# Run scheduled (rolling) jobs on a nightly basis, as your crate may break independently of any
-# given PR. E.g., updates to rust nightly and updates to this crates dependencies. See check.yml for
-# information about how the concurrency cancellation and workflow triggering works
+# Rolling checks, adapted from https://github.com/jonhoo/rust-ci-conf. The crate can break
+# without any change here: a new nightly, or new releases of its dependencies.
 permissions:
   contents: read
 on:
@@ -8,55 +7,50 @@ on:
     branches: [master]
   pull_request:
   schedule:
-    - cron:  '7 7 * * *'
+    - cron: '7 7 * * *'
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 name: rolling
 jobs:
-  # https://twitter.com/mycoliza/status/1571295690063753218
   nightly:
     runs-on: ubuntu-latest
     name: ubuntu / nightly
     steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # tag=v7.0.1
       - name: Install nightly
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # branch=master
         with:
           toolchain: nightly
-      - name: cargo generate-lockfile
-        if: hashFiles('Cargo.lock') == ''
-        run: cargo generate-lockfile
       - name: cargo test --locked
-        run: cargo test --locked --all-features --all-targets
-  # https://twitter.com/alcuadrado/status/1571291687837732873
+        run: cargo test --workspace --locked --all-features --all-targets
   update:
-    # This action checks that updating the dependencies of this crate to the latest available that
-    # satisfy the versions in Cargo.toml does not break this crate. This is important as consumers
-    # of this crate will generally use the latest available crates. This is subject to the standard
-    # Cargo semver rules (i.e cargo does not update to a new major version unless explicitly told
-    # to).
+    # Consumers build with the newest semver-compatible dependencies, not our lockfile.
     runs-on: ubuntu-latest
     name: ubuntu / beta / updated
-    # There's no point running this if no Cargo.lock was checked in in the first place, since we'd
-    # just redo what happened in the regular test job. Unfortunately, hashFiles only works in if on
-    # steps, so we repeat it.
     steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # tag=v7.0.1
       - name: Install beta
-        if: hashFiles('Cargo.lock') != ''
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # branch=master
         with:
           toolchain: beta
       - name: cargo update
-        if: hashFiles('Cargo.lock') != ''
         run: cargo update
       - name: cargo test
-        if: hashFiles('Cargo.lock') != ''
-        run: cargo test --locked --all-features --all-targets
+        run: cargo test --workspace --locked --all-features --all-targets
         env:
           RUSTFLAGS: -D deprecated
+  properties:
+    # The test job runs 100 cases of each property. This runs enough to meet rare combinations.
+    runs-on: ubuntu-latest
+    name: ubuntu / stable / properties
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # tag=v7.0.1
+      - name: Install stable
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # branch=master
+        with:
+          toolchain: stable
+      - name: cargo test --test properties
+        run: cargo test --locked --release -p serde_mask --test properties
+        env:
+          QUICKCHECK_TESTS: 20000
