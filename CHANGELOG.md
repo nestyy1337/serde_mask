@@ -2,7 +2,7 @@
 
 This project follows [Semantic Versioning](https://semver.org/). Until 1.0, minor versions may contain breaking changes.
 
-## Unreleased
+## 0.2.0 - 2026-12-22
 
 The crate is rewritten, and nothing of the 0.1 API is left.
 
