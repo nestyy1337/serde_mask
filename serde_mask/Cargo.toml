@@ -1,23 +1,28 @@
 [package]
 name = "serde_mask"
-version = "0.1.2"
-edition = "2024"
-description.workspace = true
-keywords.workspace = true
-readme.workspace = true
-repository.workspace = true
+description = "Replace sensitive fields with stable tokens before an LLM sees them, and restore them in its answer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# The tests contain recorded events from another project, under its own copyright.
+exclude = ["/tests"]
 
-[lib]
-name = "serde_mask"
-path = "src/lib.rs"
-
+[lints]
+workspace = true
 
 [dependencies]
-aho-corasick = "1.1.4"
-fastrand = "2.3.0"
-serde = { version = "1.0", features = ["derive"] }
-serde_mask_derive = { version = "0.1.0", path = "../serde_mask_derive" }
+aho-corasick = "1.1"
+serde = { version = "1.0.185", features = ["derive"] }
+serde_json = "1.0.100"
+# The derive's output calls private functions of this crate, so the two must match exactly.
+serde_mask_derive = { version = "=0.2.0", path = "../serde_mask_derive" }
 
 [dev-dependencies]
-serde_json = "1.0"
+quickcheck = { version = "1", default-features = false }
+serde_json = { version = "1.0.100", features = ["raw_value"] }
+serde_test = "1.0.176"

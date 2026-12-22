@@ -1,22 +1,22 @@
 [package]
 name = "serde_mask_derive"
-version = "0.1.1"
-edition = "2024"
-description.workspace = true
-keywords.workspace = true
-readme.workspace = true
-repository.workspace = true
+description = "Derive macro for serde_mask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
+[lints]
+workspace = true
 
 [lib]
 proc-macro = true
 
 [dependencies]
-proc-macro2 = "1.0.103"
-quote = "1.0.42"
-syn = { version = "2.0.111", features = ["extra-traits", "full"] }
-
-
-
-
+proc-macro2 = "1.0.80"
+quote = "1.0.35"
+syn = { version = "2.0.60", features = ["full", "visit"] }

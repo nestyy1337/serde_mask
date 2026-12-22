@@ -1,75 +1,82 @@
 # serde_mask
 
-Mask sensitive data during serde serialization for LLM ingestion.
+Replace sensitive fields with stable tokens before a language model sees them, and restore the original values in its answer.
 
-The derive macro generates a `mask()` method that returns a `Masked<T>` wrapper. The wrapper serializes with sensitive fields replaced by placeholders, and provides a `deanonymize()` method to restore original values in LLM responses.
+```rust
+use serde_mask::{Mask, Session};
+
+#[derive(Mask)]
+struct Alert {
+    rule: &'static str,
+    message: String,
+    #[mask(user)]
+    user: String,
+    #[mask(ip)]
+    source_ip: std::net::IpAddr,
+}
+
+let alert = Alert {
+    rule: "Brute force",
+    message: "12 failed logons for JDOE from 10.0.0.7".into(),
+    user: "jdoe".into(),
+    source_ip: [10, 0, 0, 7].into(),
+};
+
+let session = Session::new();
+let prompt = serde_json::to_string(&session.mask(&alert)).unwrap();
+// {"rule":"Brute force","message":"12 failed logons for <USER_1b> from <IP_1>",
+//  "user":"<USER_1>","source_ip":"<IP_1>"}
+
+// The reply of the model, which repeats the tokens it was given.
+let answer = "Reset the password of <USER_1> and block <IP_1>.";
+assert_eq!(
+    session.restore(answer),
+    "Reset the password of jdoe and block 10.0.0.7.",
+);
+```
+
+- The same value gets the same token for the whole session, so the model can relate events to each other.
+- Known values are masked in every string, not only in the field that was marked.
+- A field whose type does not say how it is masked is a compile error, so a nested struct cannot leak unnoticed.
+- Serde's attributes work, on generic structs and enums too.
 
 ## Usage
 
-```rust
-use serde_mask::Anonymize;
-
-#[derive(Clone, Anonymize, serde::Serialize)]
-struct Query {
-    #[anon]
-    username: String,
-    public: String,
-}
-
-let q = Query {
-    username: "my_secret_username".to_string(),
-    public: "visible".to_string(),
-};
-
-let masked = q.mask();
-
-// Serializes with secret masked
-let json = serde_json::to_string(&masked).unwrap();
-// {"username":"ANON_aBcDeFgHiJ","public":"visible"}
-
-// LLM responds with something like "Contact user ANON_aBcDeFgHiJ immediately."
-// then we deanonymize it back to "Contact user my_secret_username immediately."
-let response = "Contact user ANON_aBcDeFgHiJ immediately.";
-let restored = masked.deanonymize(response);
-// "Contact user my_secret_username immediately."
+```toml
+[dependencies]
+serde_mask = "0.2"
 ```
 
-## Supported types
+| Attribute | Effect |
+| --- | --- |
+| `#[mask(user)]` | Replaces the value with `<USER_1>`. Any name works as the class. |
+| `#[mask(with = path)]` | Calls `path(&value, &session)`, for example to mask the two parts of `DOMAIN\user` separately. |
+| `#[mask(plain)]` | The value is not sensitive. For types without a `Mask` implementation, such as `serde_json::Value`. |
+| none | Uses the type's own `Mask` implementation. |
 
-`#[anon]` works on fields of the following types out of the box:
+| To restore | Use |
+| --- | --- |
+| Text | `Session::restore` |
+| JSON, such as the arguments of a tool call | `Session::restore_json`, which also restores numbers as numbers |
+| A stream of chunks | `Session::restorer` |
 
-- `String`
-- Integer types (`u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128`, `usize`, `isize`)
-- `f32`, `f64`
-- `bool`
-- `Option<T>`, `Vec<T>`, `HashMap<K, V>` where the inner types implement `AnonymizeTrait`
+Send `serde_mask::PROMPT` to the model as well. It explains the tokens. `Session::unknown_tokens` lists tokens the model made up.
 
-## Custom types
+[conversation.rs](https://github.com/nestyy1337/serde_mask/blob/master/serde_mask/examples/conversation.rs) shows a round with a tool call. The [API documentation](https://docs.rs/serde_mask) has the details.
 
-Implement `AnonymizeTrait` for your own types:
+## Limits
 
-```rust
-use serde_mask::{AnonymizeTrait, MaskStateBuilder};
+- **It does not detect sensitive data.** It masks the fields you mark and other occurrences of their values. A name that occurs only in free text is sent as it is. If you have an inventory of hosts or accounts, call `Session::token` for each of them first, and they are found everywhere.
+- Other occurrences are found as whole words of at least three characters, ignoring case. Encoded, abbreviated or differently formatted values are not found.
+- Tokens hide values, not relations. How often a value occurs, and what surrounds it, can be enough to identify someone.
+- A serialized `Session` contains every original value in plain text.
 
-struct Email(String);
+The minimum Rust version is 1.85.
 
-impl AnonymizeTrait for Email {
-    fn anonymize(&self, builder: &mut MaskStateBuilder) -> Self {
-        let fake = format!("EMAIL_{}", fastrand::u32(..));
-        builder.add(fake.clone(), self.0.clone());
-        Email(fake)
-    }
-}
-```
+## Contributing
 
-## Caveats
+See [CONTRIBUTING.md](https://github.com/nestyy1337/serde_mask/blob/master/CONTRIBUTING.md).
 
-### Numeric and boolean anonymization
+## License
 
-Anonymization of numeric types (`u8`, `i32`, `f64`, etc.) and `bool` works via string replacement on the serialized output. This means:
-
-- **Substring collisions**: a fake value like `3` could match other occurrences of `3` in the JSON (inside field names, other numbers, etc.). String fields avoid this thanks to the `ANON_` prefix, but numeric fields have no such prefix.
-- **Small type ranges**: types like `u8` or `bool` have very few possible values, increasing the chance of the fake value equaling the real one.
-- **Type invariant breaking**: numeric fields get replaced at the string level. For JSON this means an integer field might briefly appear as a different integer, which is generally fine for LLM consumption but would break strict schema validation.
-
-For high-reliability use cases, prefer anonymizing string fields or implementing a custom `AnonymizeTrait` that maps values to prefixed string placeholders.
+[MIT](LICENCE)
