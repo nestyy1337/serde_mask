@@ -143,6 +143,60 @@ fn case_is_ignored_outside_ascii() {
     );
 }
 
+#[test]
+fn mixed_case_is_ignored_outside_ascii() {
+    let session = session(&[("host", "ŁÓDŹ"), ("street", "Straße"), ("name", "ΟΔΟΣ")]);
+
+    assert_eq!(
+        session.mask_text("ŁÓDŹ Łódź łÓdŹ"),
+        "<HOST_1> <HOST_1b> <HOST_1c>"
+    );
+    // The length changes: `ß` is `SS` in uppercase. `ς` is a `σ` at the end of a word.
+    assert_eq!(
+        session.mask_text("é STRASSE, Straßen, STRAẞE οδος"),
+        "é <STREET_1b>, Straßen, <STREET_1c> <NAME_1b>"
+    );
+
+    let session = Session::new().keep(["ŁÓDŹ"]);
+    assert_eq!(session.token("host", "Łódź"), "Łódź");
+}
+
+/// A match must not end inside a character, here after the first `s` of `ß`.
+#[test]
+fn half_a_character_does_not_match() {
+    let session = session(&[("name", "-s-"), ("name", "a-s")]);
+
+    assert_eq!(session.mask_text("a-ß -ß-"), "a-ß -ß-");
+}
+
+#[test]
+fn every_character_that_has_a_case() {
+    let session = Session::new();
+    let mut words = Vec::new();
+
+    for c in '\0'..=char::MAX {
+        let (lower, upper) = (c.to_lowercase().to_string(), c.to_uppercase().to_string());
+        if lower == upper {
+            continue;
+        }
+
+        // The number makes the value unique, so that no other character can be what is found.
+        let number = u32::from(c);
+        session.token("x", &format!("a{c}{number}"));
+        words.extend([lower, upper].map(|spelling| format!("a{spelling}{number}")));
+    }
+
+    let text = words.join(" ");
+    let masked = session.mask_text(&text);
+
+    let missed: Vec<_> = masked
+        .split(' ')
+        .filter(|word| !word.starts_with("<X_"))
+        .collect();
+    assert_eq!(missed, [""; 0]);
+    assert_eq!(session.restore(&masked), text);
+}
+
 /// `LITERAL` is the class of text that looks like a token, but it is also a valid name.
 #[test]
 fn a_class_named_literal_is_a_class_like_any_other() {

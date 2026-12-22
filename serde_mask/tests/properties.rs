@@ -22,6 +22,10 @@ const FRAGMENTS: &[&str] = &[
     "Głuch",
     "głuch",
     "GŁUCH",
+    "Łódź",
+    "straße",
+    "STRASSE",
+    "ΟΔΟΣ",
     "ß",
     "İ",
     "é",
@@ -70,6 +74,20 @@ impl Arbitrary for Text {
 
         if u8::arbitrary(g) % 8 == 0 {
             text.push_str(&String::arbitrary(g));
+        }
+
+        // Any mix of upper and lower case, not only the spellings above.
+        if u8::arbitrary(g) % 4 == 0 {
+            text = text
+                .chars()
+                .flat_map(|c| -> Vec<char> {
+                    if bool::arbitrary(g) {
+                        c.to_uppercase().collect()
+                    } else {
+                        c.to_lowercase().collect()
+                    }
+                })
+                .collect();
         }
 
         Self(text)
@@ -173,10 +191,9 @@ fn contains_word(text: &str, word: &str) -> bool {
         let end = start + word.len();
 
         end <= text.len()
-            && text[start..end]
-                .iter()
-                .zip(&word)
-                .all(|(a, b)| a.eq_ignore_ascii_case(b))
+            && text[start..end].iter().zip(&word).all(|(a, b)| {
+                a.to_lowercase().eq(b.to_lowercase()) || a.to_uppercase().eq(b.to_uppercase())
+            })
             && !(alphanumeric(text[..start].last()) && alphanumeric(word.first()))
             && !(alphanumeric(word.last()) && alphanumeric(text.get(end)))
     })

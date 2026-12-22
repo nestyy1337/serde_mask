@@ -48,7 +48,9 @@
 //! - Other occurrences are found as whole words, ignoring case. A value that is encoded,
 //!   abbreviated or part of a longer word is not found: with `jdoe` known, `jdoe@corp.com` and
 //!   `C:\Users\jdoe` are masked, but `jdoe2`, `am.doe` and Base64 are not. IPv6 addresses have
-//!   several spellings, and only the one that was seen is found.
+//!   several spellings, and only the one that was seen is found. The same goes for an accented
+//!   letter, which can be one character or a letter and an accent. In text without spaces
+//!   between words, such as Japanese, a name is part of a longer word.
 //! - Tokens hide values, not relations. The model sees how often each value occurs and
 //!   everything around it, which can be enough to identify someone.
 

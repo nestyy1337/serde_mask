@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::{
     mask::{Mask, Masked},
-    matcher::{Match, Matcher},
+    matcher::{Match, Matcher, fold},
     restorer::Restorer,
     token,
 };
@@ -39,7 +39,7 @@ pub struct Session {
 struct State {
     entries: Vec<Entry>,
 
-    /// Lowercased values that are never masked.
+    /// Values that are never masked, in the form that [`fold`] returns.
     keep: HashSet<String>,
 
     // Everything below is derived from `entries`.
@@ -103,7 +103,7 @@ impl Session {
     {
         let values: Vec<_> = values
             .into_iter()
-            .map(|value| value.as_ref().to_lowercase())
+            .map(|value| fold(value.as_ref()))
             .collect();
 
         self.lock().keep.extend(values);
@@ -215,7 +215,7 @@ impl Session {
 
 impl State {
     fn issue(&mut self, class: &str, value: &str, json: bool) -> Option<String> {
-        if value.is_empty() || self.keep.contains(&value.to_lowercase()) {
+        if value.is_empty() || self.keep.contains(&fold(value)) {
             return None;
         }
 
@@ -245,7 +245,7 @@ impl State {
 
     /// A new spelling of a known value shares its number. Any other value gets the next one.
     fn next_number(&self, class: &str, value: &str) -> (u32, u8) {
-        let group = self.groups.get(&(class.to_owned(), value.to_lowercase()));
+        let group = self.groups.get(&(class.to_owned(), fold(value)));
 
         match group {
             // The suffix is a single letter, and there are 25 after `a`.
@@ -267,7 +267,7 @@ impl State {
         // Stored entries can be in any order, so this must not rely on the last one being newest.
         let group = self
             .groups
-            .entry((entry.class.clone(), entry.value.to_lowercase()))
+            .entry((entry.class.clone(), fold(&entry.value)))
             .or_default();
         if entry.number > group.number {
             *group = Group {
@@ -437,7 +437,7 @@ impl<'de> Deserialize<'de> for Session {
         let stored = Stored::deserialize(deserializer)?;
 
         let mut state = State {
-            keep: stored.keep.iter().map(|v| v.to_lowercase()).collect(),
+            keep: stored.keep.iter().map(|value| fold(value)).collect(),
             ..State::default()
         };
 

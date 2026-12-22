@@ -67,7 +67,7 @@ Send `serde_mask::PROMPT` to the model as well. It explains the tokens. `Session
 ## Limits
 
 - **It does not detect sensitive data.** It masks the fields you mark and other occurrences of their values. A name that occurs only in free text is sent as it is. If you have an inventory of hosts or accounts, call `Session::token` for each of them first, and they are found everywhere.
-- Other occurrences are found as whole words of at least three characters, ignoring case. Encoded, abbreviated or differently formatted values are not found.
+- Other occurrences are found as whole words of at least three characters, ignoring case. Encoded, abbreviated or differently formatted values are not found, nor are names in text without spaces between words, such as Japanese.
 - Tokens hide values, not relations. How often a value occurs, and what surrounds it, can be enough to identify someone.
 - A serialized `Session` contains every original value in plain text.
 
