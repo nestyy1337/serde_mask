@@ -33,6 +33,10 @@ jobs:
       # https://github.com/rust-lang/cargo/issues/6669
       - name: cargo test --doc
         run: cargo test --workspace --locked --all-features --doc
+      # Any crate in a build can enable this for all of them, and it changes how `serde_json`
+      # passes numbers to a serializer.
+      - name: cargo test with arbitrary_precision
+        run: cargo test -p serde_mask --locked --features serde_json/arbitrary_precision --all-targets
   minimal:
     # Resolves our direct dependencies to the oldest versions Cargo.toml allows. Full
     # -Zminimal-versions fails inside transitive crates we do not control.

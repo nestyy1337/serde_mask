@@ -8,7 +8,17 @@ use serde::{
     },
 };
 
+use serde_json::Value;
+
 use crate::Session;
+
+/// How `serde_json` passes values that are JSON text to a serializer: as a struct with this
+/// name, whose only field has the same name and contains the text. Its own serializer writes
+/// the text without quotes, so it must stay valid JSON.
+///
+/// Numbers take this form if any crate in the build enables `arbitrary_precision`.
+const JSON_NUMBER: &str = "$serde_json::private::Number";
+const RAW_JSON: &str = "$serde_json::private::RawValue";
 
 /// What to do with the values that pass through [`Replace`].
 #[derive(Clone, Copy)]
@@ -80,6 +90,65 @@ impl<'a, S> Replace<'a, S> {
     }
 }
 
+impl<S: Serializer> Replace<'_, S> {
+    /// Writes a value that `serde_json` passed as JSON text. `kind` is the name of the struct.
+    fn serialize_json(self, kind: &'static str, mut text: String) -> Result<S::Ok, S::Error> {
+        match self.mode {
+            Mode::Class(class) => {
+                if let Some(token) = self.session.issue(class, &text, true) {
+                    return self.inner.serialize_str(&token);
+                }
+            }
+
+            // Like any other number, one in a field without a class is not masked.
+            Mode::KnownValues if kind == JSON_NUMBER => {}
+
+            // The error of `serde_json` is not passed on, in case it quotes the text.
+            Mode::KnownValues => {
+                text = mask_json_strings(&text, self.session).map_err(|_| {
+                    S::Error::custom("serde_mask: a RawValue contains a string that is not Unicode")
+                })?;
+            }
+        }
+
+        let mut json = self.inner.serialize_struct(kind, 1)?;
+        json.serialize_field(kind, &text)?;
+        json.end()
+    }
+}
+
+/// Masks known values in the strings of a JSON text, object keys included.
+///
+/// Everything else stays as it is. Parsing the text into a [`Value`] would change what a
+/// `RawValue` is used to keep, such as long numbers and the order of keys.
+fn mask_json_strings(json: &str, session: &Session) -> serde_json::Result<String> {
+    let mut output = String::with_capacity(json.len());
+    let mut rest = json;
+
+    // Outside a string, valid JSON contains no quote.
+    while let Some(start) = rest.find('"') {
+        output.push_str(&rest[..start]);
+        rest = &rest[start..];
+
+        let mut strings = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+        let Some(text) = strings.next().transpose()? else {
+            break;
+        };
+        let (literal, after) = rest.split_at(strings.byte_offset());
+
+        let masked = session.mask_text(&text);
+        if masked == text {
+            output.push_str(literal);
+        } else {
+            output.push_str(&serde_json::to_string(&masked)?);
+        }
+        rest = after;
+    }
+
+    output.push_str(rest);
+    Ok(output)
+}
+
 macro_rules! mask_scalars {
     ($($method:ident($ty:ty))*) => {
         $(
@@ -101,7 +170,7 @@ impl<'a, S: Serializer> Serializer for Replace<'a, S> {
     type SerializeTupleStruct = Replace<'a, S::SerializeTupleStruct>;
     type SerializeTupleVariant = Replace<'a, S::SerializeTupleVariant>;
     type SerializeMap = Replace<'a, S::SerializeMap>;
-    type SerializeStruct = Replace<'a, S::SerializeStruct>;
+    type SerializeStruct = ReplaceStruct<'a, S>;
     type SerializeStructVariant = Replace<'a, S::SerializeStructVariant>;
 
     mask_scalars! {
@@ -223,15 +292,22 @@ impl<'a, S: Serializer> Serializer for Replace<'a, S> {
         name: &'static str,
         len: usize,
     ) -> Result<Self::SerializeStruct, S::Error> {
-        // serde_json passes `RawValue` as a struct holding JSON text, which it then writes
-        // without quotes. A token there would make the output invalid.
-        if matches!(self.mode, Mode::Class(_)) && name.starts_with("$serde_json::private::") {
-            return Err(S::Error::custom(
+        match (name, self.mode) {
+            // One token for a whole document would tell the model nothing about it.
+            (RAW_JSON, Mode::Class(_)) => Err(S::Error::custom(
                 "serde_mask: a RawValue cannot be replaced by a token, use serde_json::Value",
-            ));
-        }
+            )),
 
-        self.begin(|inner| inner.serialize_struct(name, len))
+            (JSON_NUMBER | RAW_JSON, _) => Ok(ReplaceStruct::Json {
+                serializer: self,
+                kind: name,
+                text: None,
+            }),
+
+            _ => self
+                .begin(|inner| inner.serialize_struct(name, len))
+                .map(ReplaceStruct::Fields),
+        }
     }
 
     fn serialize_struct_variant(
@@ -250,6 +326,64 @@ impl<'a, S: Serializer> Serializer for Replace<'a, S> {
             // four bytes, each with a token of its own.
             Mode::Class(_) => true,
             Mode::KnownValues => self.inner.is_human_readable(),
+        }
+    }
+}
+
+/// A struct that passes through [`Replace`].
+pub enum ReplaceStruct<'a, S: Serializer> {
+    Fields(Replace<'a, S::SerializeStruct>),
+
+    /// JSON text in the form of a struct, see [`JSON_NUMBER`].
+    Json {
+        serializer: Replace<'a, S>,
+        kind: &'static str,
+        text: Option<String>,
+    },
+}
+
+impl<S: Serializer> SerializeStruct for ReplaceStruct<'_, S> {
+    type Ok = S::Ok;
+    type Error = S::Error;
+
+    fn serialize_field<T: Serialize + ?Sized>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), S::Error> {
+        match self {
+            Self::Fields(fields) => fields.serialize_field(key, value),
+
+            Self::Json { text, .. } => {
+                if let Ok(Value::String(json)) = serde_json::to_value(value) {
+                    *text = Some(json);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn skip_field(&mut self, key: &'static str) -> Result<(), S::Error> {
+        match self {
+            Self::Fields(fields) => fields.skip_field(key),
+            Self::Json { .. } => Ok(()),
+        }
+    }
+
+    fn end(self) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Fields(fields) => fields.end(),
+
+            Self::Json {
+                serializer,
+                kind,
+                text,
+            } => {
+                let text = text.ok_or_else(|| {
+                    S::Error::custom("serde_mask: a value of serde_json has an unknown form")
+                })?;
+                serializer.serialize_json(kind, text)
+            }
         }
     }
 }

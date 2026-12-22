@@ -14,7 +14,7 @@ use std::{
 };
 
 use serde::{Serialize, Serializer, ser::SerializeMap};
-use serde_json::{Value, json, to_value};
+use serde_json::{Value, json, to_value, value::RawValue};
 use serde_mask::{Mask, Session};
 use serde_test::{Configure, Token, assert_ser_tokens};
 
@@ -598,12 +598,108 @@ fn a_map_written_key_by_key() {
     );
 }
 
+/// With the feature `arbitrary_precision` of `serde_json`, its numbers reach a serializer as
+/// text. CI runs the tests with and without it.
+#[test]
+fn json_numbers() {
+    #[derive(Serialize, Mask)]
+    struct Event {
+        #[mask(port)]
+        port: u16,
+        #[mask(plain)]
+        plain: Value,
+        #[mask(id)]
+        masked: Value,
+    }
+
+    let masked = check(&Event {
+        port: 4444,
+        plain: json!([4444, 4444.5, -4444, "4444"]),
+        masked: json!([4444, 4444.5, null]),
+    });
+
+    assert_eq!(
+        masked,
+        json!({
+            "port": "<PORT_1>",
+            "plain": [4444, 4444.5, -4444, "<PORT_1b>"],
+            "masked": ["<ID_1>", "<ID_2>", null],
+        })
+    );
+
+    // A kept number is still a number.
+    let event = Event {
+        port: 1,
+        plain: json!(null),
+        masked: json!([7, 8]),
+    };
+    let session = Session::new().keep(["7"]);
+    assert_eq!(
+        to_value(session.mask(&event)).unwrap()["masked"],
+        json!([7, "<ID_1>"])
+    );
+}
+
+/// The strings in it are masked. Everything else is written exactly as it was.
+#[test]
+fn raw_json_in_a_plain_field() {
+    #[derive(Mask)]
+    struct Event<'a> {
+        #[mask(user)]
+        user: &'a str,
+        #[mask(port)]
+        port: u16,
+        #[mask(plain)]
+        raw: &'a RawValue,
+    }
+
+    let mask = |raw: &str| {
+        let event = Event {
+            user: r#"j"doe\"#,
+            port: 4444,
+            raw: serde_json::from_str(raw).unwrap(),
+        };
+        serde_json::to_string(&Session::new().mask(&event))
+    };
+
+    for (raw, masked) in [
+        (
+            r#"{ "b":4444, "a" : 4444.0 }"#,
+            r#"{ "b":4444, "a" : 4444.0 }"#,
+        ),
+        (
+            "123456789012345678901234567890.10",
+            "123456789012345678901234567890.10",
+        ),
+        (
+            r#"[ "on 4444", "\u00e9\n" ]"#,
+            r#"[ "on <PORT_1>", "\u00e9\n" ]"#,
+        ),
+        (
+            r#"{"j\"doe\\":["\u006a\"doe\\ \""]}"#,
+            r#"{"<USER_1>":["<USER_1> \""]}"#,
+        ),
+        (r#""""#, r#""""#),
+        ("null", "null"),
+    ] {
+        let expected = format!(r#"{{"user":"<USER_1>","port":"<PORT_1>","raw":{masked}}}"#);
+        assert_eq!(mask(raw).unwrap(), expected);
+    }
+
+    // Half of a surrogate pair is valid JSON but not text that can be searched.
+    let error = mask(r#""jdoe \ud800""#).unwrap_err().to_string();
+    assert!(
+        error.contains("not Unicode") && !error.contains("jdoe"),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_raw_json_value_with_a_class_is_an_error() {
     #[derive(Mask)]
     struct Event {
         #[mask(raw)]
-        raw: Box<serde_json::value::RawValue>,
+        raw: Box<RawValue>,
     }
 
     let event = Event {

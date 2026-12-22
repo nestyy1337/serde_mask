@@ -1,2 +1,4 @@
 # The tests of the derive are in the other crate.
 test_workspace = true
+# Without it, no test reaches the code for numbers that `serde_json` passes as text.
+features = ["serde_json/arbitrary_precision"]

@@ -5,7 +5,7 @@
 
 use quickcheck::{Arbitrary, Gen, quickcheck};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 use serde_mask::{Mask, Session};
 
 const FRAGMENTS: &[&str] = &[
@@ -141,24 +141,33 @@ enum Event {
     },
     Count(#[mask(count)] i64, String),
     Nested(Box<Event>, #[mask(plain)] Vec<(String, bool)>),
+    Json(#[mask(plain)] Value, #[mask(plain)] Box<RawValue>),
     Idle,
 }
+
+/// Few enough that a masked port is also a number elsewhere.
+const PORTS: &[u16] = &[443, 4444, 10];
 
 impl Arbitrary for Event {
     fn arbitrary(g: &mut Gen) -> Self {
         let text = |g: &mut Gen| Text::arbitrary(g).0;
 
-        match u8::arbitrary(g) % 8 {
+        match u8::arbitrary(g) % 9 {
             0..=3 => Self::Logon {
                 message: text(g),
                 user: text(g),
                 aliases: (0..u8::arbitrary(g) % 4)
                     .map(|_| Option::<Text>::arbitrary(g).map(|text| text.0))
                     .collect(),
-                port: u16::arbitrary(g),
+                port: *g.choose(PORTS).unwrap(),
             },
             4 | 5 => Self::Count(i64::arbitrary(g), text(g)),
             6 => Self::Nested(Box::new(Self::arbitrary(g)), vec![(text(g), true)]),
+            7 => {
+                let mut json = || serde_json::json!({ "text": text(g), "port": g.choose(PORTS) });
+                let raw = serde_json::value::to_raw_value(&json()).unwrap();
+                Self::Json(json(), raw)
+            }
             _ => Self::Idle,
         }
     }
@@ -322,6 +331,6 @@ fn collect_users<'e>(event: &'e Event, users: &mut Vec<&'e str>) {
             users.extend(aliases.iter().flatten().map(String::as_str));
         }
         Event::Nested(event, _) => collect_users(event, users),
-        Event::Count(..) | Event::Idle => {}
+        Event::Count(..) | Event::Json(..) | Event::Idle => {}
     }
 }

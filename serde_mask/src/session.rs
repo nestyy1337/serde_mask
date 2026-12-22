@@ -128,6 +128,9 @@ impl Session {
     ///
     /// Matching ignores case and requires whole words. Values shorter than three characters
     /// are not searched for.
+    ///
+    /// The text is not parsed. In JSON text, a known number would become a token without quotes,
+    /// which is not valid JSON. Put the parsed value in a `#[mask(plain)]` field instead.
     pub fn mask_text(&self, text: &str) -> String {
         if self.collecting {
             return text.to_owned();
@@ -383,7 +386,8 @@ impl State {
             .map(|&index| &self.entries[index]);
 
         match whole {
-            // A 128-bit integer does not fit in a `Value`, so it stays a string.
+            // A 128-bit integer only fits in a `Value` with `arbitrary_precision`. Otherwise it
+            // stays a string.
             Some(entry) if entry.json => serde_json::from_str::<Value>(&entry.value)
                 .ok()
                 .filter(|value| serde_json::to_string(value).is_ok_and(|json| json == entry.value))

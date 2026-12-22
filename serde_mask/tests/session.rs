@@ -299,13 +299,17 @@ fn restoring_json_restores_types_and_keys() {
     });
     session.restore_json(&mut answer);
 
+    // Too large for a number in a `Value`, unless `arbitrary_precision` is enabled.
+    let digits = u128::MAX.to_string();
+    let big = answer.as_object_mut().unwrap().remove(&digits).unwrap();
+    assert_eq!(big.to_string().trim_matches('"'), digits);
+
     assert_eq!(
         answer,
         json!({
             "path": r#"C:\a "b""#,
             "in text": r#"18446744073709551615 at C:\a "b""#,
             "numbers": [u64::MAX, -1, 0.1, true],
-            "340282366920938463463374607431768211455": "340282366920938463463374607431768211455",
             "port": "443",
         })
     );
