@@ -181,6 +181,54 @@ fn flattened_fields() {
     );
 }
 
+/// Serde decides where a skipped field is left out, and in one place it is not: the derive
+/// rejects `skip` on the only field of a tuple struct, see `compile_fail.rs`.
+#[test]
+fn a_skipped_field_is_never_written() {
+    macro_rules! check_skipped {
+        ($($skip:ident)*) => { $({
+            #[derive(Serialize, Mask)]
+            struct Named { #[serde($skip)] #[mask(secret)] _password: String }
+
+            #[allow(dead_code)]
+            #[derive(Serialize, Mask)]
+            struct Pair(#[serde($skip)] #[mask(secret)] String, #[mask(user)] String);
+
+            #[derive(Serialize, Mask)]
+            #[serde(transparent)]
+            struct Transparent { #[serde($skip)] #[mask(plain)] _password: String, name: String }
+
+            check_skipped!(@enum $skip #[serde(rename = "event")]);
+            check_skipped!(@enum $skip #[serde(tag = "t", content = "c")]);
+            check_skipped!(@enum $skip #[serde(untagged)]);
+
+            let secret = || "hunter2".to_owned();
+            assert_eq!(check(&Named { _password: secret() }), json!({}));
+            assert_eq!(check(&Pair(secret(), "jdoe".into())), json!(["<USER_1>"]));
+            assert_eq!(check(&Transparent { _password: secret(), name: "x".into() }), json!("x"));
+        })* };
+
+        (@enum $skip:ident #[$attribute:meta]) => {{
+            #[derive(Serialize, Mask)]
+            #[$attribute]
+            enum Event {
+                One(#[serde($skip)] #[mask(secret)] String),
+                Two(#[serde($skip)] #[mask(plain)] String, #[mask(user)] String),
+                Named { #[serde($skip)] _password: String, ok: bool },
+            }
+
+            let masked = check(&[
+                Event::One("hunter2".into()),
+                Event::Two("hunter2".into(), "jdoe".into()),
+                Event::Named { _password: "hunter2".into(), ok: true },
+            ]);
+            assert!(!masked.to_string().contains("hunter2"), "{masked}");
+        }};
+    }
+
+    check_skipped!(skip skip_serializing);
+}
+
 #[test]
 fn every_enum_representation() {
     macro_rules! check_enum {

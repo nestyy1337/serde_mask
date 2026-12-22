@@ -46,7 +46,10 @@ fn expand(mut item: DeriveInput) -> Result<TokenStream> {
     };
 
     match &mut item.data {
-        Data::Struct(data) => fields.rewrite_all(&mut data.fields)?,
+        Data::Struct(data) => {
+            reject_skipped_newtype(&data.fields)?;
+            fields.rewrite_all(&mut data.fields)?;
+        }
 
         Data::Enum(data) => {
             for variant in &mut data.variants {
@@ -123,12 +126,9 @@ impl FieldRewriter {
         let ty = replace_self(field.ty.to_token_stream(), &self.this);
         field.ty = syn::parse2(ty)?;
 
-        // Serde does not touch the field, so its type does not have to be maskable.
-        let skipped = serde
-            .iter()
-            .any(|meta| meta.path().is_ident("skip") || meta.path().is_ident("skip_serializing"));
-
-        if !skipped {
+        // Serde does not touch the field, so its type does not have to be maskable. The exception
+        // is a newtype struct, see `reject_skipped_newtype`.
+        if !is_skipped(&serde) {
             let custom = take_custom_serializer(&mut serde)?;
             let function = self.function_for(&rule, custom, &field.ty)?;
 
@@ -375,6 +375,29 @@ fn parse_serde(attributes: &[Attribute]) -> Result<Vec<Meta>> {
     }
 
     Ok(metas)
+}
+
+fn is_skipped(serde: &[Meta]) -> bool {
+    serde
+        .iter()
+        .any(|meta| meta.path().is_ident("skip") || meta.path().is_ident("skip_serializing"))
+}
+
+/// Serde ignores `skip` on the only field of a tuple struct and writes the value.
+fn reject_skipped_newtype(fields: &Fields) -> Result<()> {
+    let Fields::Unnamed(fields) = fields else {
+        return Ok(());
+    };
+
+    match fields.unnamed.first() {
+        Some(field) if fields.unnamed.len() == 1 && is_skipped(&parse_serde(&field.attrs)?) => {
+            Err(Error::new_spanned(
+                field,
+                "serde ignores `skip` on the only field of a tuple struct and would write the value, use a named field",
+            ))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Removes `serialize_with` or `with` and returns the function it stands for.

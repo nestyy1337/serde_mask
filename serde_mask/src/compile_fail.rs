@@ -110,6 +110,22 @@ struct CustomSerializerWithoutAttribute;
 /// ```
 struct VariantWithCustomSerializer;
 
+/// Serde ignores `skip` on the only field of a tuple struct and writes the value.
+///
+/// ```compile_fail
+/// #[derive(serde_mask::Mask)]
+/// struct Password(#[serde(skip)] #[mask(secret)] String);
+/// ```
+struct SkippedNewtype;
+
+/// The same for the other attribute with this effect.
+///
+/// ```compile_fail
+/// #[derive(serde_mask::Mask)]
+/// struct Password(#[serde(skip_serializing)] String);
+/// ```
+struct SkippedNewtypeForSerialization;
+
 /// Serde would convert the type and never look at the marked field.
 ///
 /// ```compile_fail
